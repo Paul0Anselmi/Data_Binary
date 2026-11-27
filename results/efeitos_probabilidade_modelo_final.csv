@@ -1,0 +1,21 @@
+variável,comparação,efeito_pp
+log_limite,limite 2x maior,-1.385891574151893
+sexo,masculino vs feminino,2.2118233852319173
+escolaridade,universitario vs pos_graduacao,0.4957703011556597
+escolaridade,ensino_medio vs pos_graduacao,-0.07375017644486725
+escolaridade,outros vs pos_graduacao,-9.721726695860045
+idade10,+10 anos de idade,1.0504705288346683
+status_set,sem_uso vs rotativo,2.8337532802899688
+status_set,pago_integral vs rotativo,5.476363483634842
+status_set,atraso_1m vs rotativo,6.640206462837969
+status_set,atraso_2m vs rotativo,42.78932551159667
+status_set,atraso_3m_mais vs rotativo,31.936012160263672
+meses_atraso,1 vs 0,7.146464337776734
+meses_atraso,2 vs 0,14.314922519693432
+meses_atraso,3 vs 0,16.440617926315966
+meses_atraso,4_5 vs 0,22.485158533523617
+utilizacao,+50 p.p. de uso do limite,2.812072037816021
+log_pag_set,pagamento de set 2x maior,-0.35641346617652503
+log_pag_ago,pagamento de ago 2x maior,-0.25731935738561584
+log_pag_jul,pagamento de jul 2x maior,-0.29605264496175565
+log_pag_jun,pagamento de jun 2x maior,-0.2664123834735188
