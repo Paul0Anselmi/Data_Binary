@@ -47,6 +47,16 @@ CANDIDATAS_CORRIGIDAS = (
     + ["status_set:log_limite"]
 )
 
+#: Candidatas do modelo EXPLICATIVO (efeitos principais). Os pagamentos mensais
+#: são resumidos no pagamento médio para facilitar a interpretação.
+CANDIDATAS_EXPLICATIVO = [
+    "log_limite", "sexo", "escolaridade", "estado_civil", "idade10", "status_set", "meses_atraso",
+    "utilizacao", "sem_fatura", "tend_fatura", "log_pag_medio",
+]
+
+#: Interações sugeridas pela análise de resíduos do modelo explicativo.
+INTERACOES_EXPLICATIVO = ["grave_x_limite", "grave_x_historico"]
+
 DESCRICAO = {
     "inadimplente": "1 = inadimplente em out/2005 (resposta)",
     "log_limite": "log(limite / 140 mil NT$): 0 = limite mediano",
@@ -60,6 +70,11 @@ DESCRICAO = {
     "utilizacao": "fatura de set / limite (proporção do limite usada)",
     "tend_fatura": "(fatura set - fatura abr) / limite: crescimento da dívida",
     "log_pag_set..log_pag_abr": "log(1 + valor pago em cada mês, NT$)",
+    "log_pag_medio": "log(1 + pagamento médio mensal de abr a set, NT$)",
+    "sem_fatura": "1 se a fatura de set é zero ou credora (sem dívida no cartão)",
+    "atraso_grave": "1 se está com 2+ meses de atraso em set/2005",
+    "grave_x_limite": "atraso_grave × log_limite (interação)",
+    "grave_x_historico": "atraso_grave × (teve atraso entre abr e ago) (interação)",
 }
 
 
@@ -126,12 +141,32 @@ def preparar_dados(bruto: pd.DataFrame) -> pd.DataFrame:
     d["utilizacao"] = (bruto["BILL_AMT1"] / lim).clip(-0.5, 2.0)
     d["tend_fatura"] = ((bruto["BILL_AMT1"] - bruto["BILL_AMT6"]) / lim).clip(-2.0, 2.0)
     d["fatura_set"] = bruto["BILL_AMT1"].astype(float)
+    # Massa de clientes com fatura zerada ou credora: a utilização vale ~0 por
+    # um motivo diferente (não há dívida), então ganha um indicador próprio.
+    d["sem_fatura"] = (bruto["BILL_AMT1"] <= 0).astype(float)
     for k, mes in zip(range(1, 7), MESES):
         d[f"log_pag_{mes}"] = np.log1p(bruto[f"PAY_AMT{k}"].clip(lower=0))
+    pag = bruto[[f"PAY_AMT{k}" for k in range(1, 7)]].clip(lower=0)
+    d["log_pag_medio"] = np.log1p(pag.mean(axis=1))
+
+    d = recalcular_interacoes(d)
 
     # Mantém as variáveis originais para o modelo "ingênuo" de comparação.
     for c in VARIAVEIS_ORIGINAIS:
         d[c] = bruto[c].astype(float)
+    return d
+
+
+def recalcular_interacoes(d: pd.DataFrame) -> pd.DataFrame:
+    """(Re)calcula o indicador de atraso grave e as interações do modelo explicativo.
+
+    Deve ser chamada sempre que ``status_set``, ``log_limite`` ou ``meses_atraso``
+    forem alterados (por exemplo, em cenários contrafactuais).
+    """
+    d = d.copy()
+    d["atraso_grave"] = d["status_set"].isin(["atraso_2m", "atraso_3m_mais"]).astype(float)
+    d["grave_x_limite"] = d["atraso_grave"] * d["log_limite"]
+    d["grave_x_historico"] = d["atraso_grave"] * (d["meses_atraso"].astype(str) != "0").astype(float)
     return d
 
 

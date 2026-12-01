@@ -1,7 +1,0 @@
-"medida","valor"
-"AIC",18261.1847729163
-"BIC",18428.1826049671
-"AUC teste",0.791861493427515
-"Q_HL treino",10.4425037338784
-"max |coef Python - coef R|",3.31602783310014e-06
-"envelope % fora",0.00952380952380952

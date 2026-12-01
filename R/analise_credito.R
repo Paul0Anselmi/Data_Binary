@@ -1,19 +1,20 @@
 # =============================================================================
 # Replicação em R da análise de inadimplência (MLG binário)
 #
-# Reproduz com funções nativas do R (glm, step, hatvalues, ...) os passos
-# principais do notebook Python e confere se os resultados coincidem:
-#   1. mesma preparação dos dados e mesma divisão treino/teste;
-#   2. stepwise BIC (step com k = log(n)) com ligação logito e log-log;
-#   3. comparação de funções de ligação por AIC;
-#   4. diagnóstico: alavancagem, t_Di, resíduo quantílico, Cook, envelope;
-#   5. Hosmer-Lemeshow e AUC no teste.
+# Reproduz com funções nativas do R (glm, step, drop1, hatvalues, ...) os
+# passos principais do notebook Python e confere se os resultados coincidem:
+#   PARTE A (modelo explicativo, 30.000 clientes):
+#     stepwise BIC, TRV das interações, drop1 (TRV por termo), razões de chances;
+#   PARTE B (modelo preditivo, treino/teste):
+#     stepwise BIC com logito e log-log, comparação de ligações, diagnóstico
+#     (alavancagem, t_Di, resíduo quantílico, Cook, envelope), HL e AUC.
 #
 # Uso (a partir da raiz do repositório):
 #   Rscript R/analise_credito.R
 # Pacotes: readxl e pROC (install.packages(c("readxl", "pROC"))).
 # O notebook Python deve ter sido executado antes, pois este script lê
-# results/ids_treino.csv e results/coeficientes_modelo_final.csv.
+# results/ids_treino.csv, results/explicativo_coeficientes.csv e
+# results/preditivo_coeficientes.csv.
 # =============================================================================
 
 suppressPackageStartupMessages({
@@ -49,7 +50,45 @@ d$meses_atraso <- factor(c("0", "1", "2", "3", "4_5")[n_meses + 1], levels = c("
 d$utilizacao <- pmin(pmax(bruto$BILL_AMT1 / bruto$LIMIT_BAL, -0.5), 2)
 d$tend_fatura <- pmin(pmax((bruto$BILL_AMT1 - bruto$BILL_AMT6) / bruto$LIMIT_BAL, -2), 2)
 for (k in 1:6) d[[paste0("log_pag_", meses[k])]] <- log1p(pmax(bruto[[paste0("PAY_AMT", k)]], 0))
+pag <- sapply(1:6, function(k) pmax(bruto[[paste0("PAY_AMT", k)]], 0))
+d$log_pag_medio <- log1p(rowMeans(pag))
+d$sem_fatura <- as.numeric(bruto$BILL_AMT1 <= 0)
+d$atraso_grave <- as.numeric(d$status_set %in% c("atraso_2m", "atraso_3m_mais"))
+d$grave_x_limite <- d$atraso_grave * d$log_limite
+d$grave_x_historico <- d$atraso_grave * as.numeric(d$meses_atraso != "0")
 d$adimplente <- 1 - d$inadimplente
+
+traduz <- function(x) gsub("\\[T\\.", "", gsub("\\]", "", x))
+compara <- function(fit_r, arquivo_py, sinal = 1) {
+  py <- read.csv(arquivo_py, row.names = 1)
+  beta_r <- sinal * coef(fit_r)
+  idx <- match(traduz(rownames(py)), gsub("^\\(Intercept\\)$", "Intercept", names(beta_r)))
+  out <- data.frame(termo = rownames(py), python = py$estimativa, R = as.numeric(beta_r[idx]))
+  out$diferenca_abs <- abs(out$python - out$R)
+  out
+}
+
+# =============================================================================
+# PARTE A: modelo explicativo (logito, 30.000 clientes)
+# =============================================================================
+cand_exp <- c("log_limite", "sexo", "escolaridade", "estado_civil", "idade10", "status_set", "meses_atraso",
+              "utilizacao", "sem_fatura", "tend_fatura", "log_pag_medio")
+N <- nrow(d)
+completo_exp <- glm(as.formula(paste("inadimplente ~", paste(cand_exp, collapse = " + "))), family = binomial, data = d)
+step_exp <- step(completo_exp, direction = "both", k = log(N), trace = 0)
+cat("\n[A] Stepwise BIC (efeitos principais):\n"); print(attr(terms(step_exp), "term.labels"))
+exp_int <- update(step_exp, . ~ . + grave_x_limite + grave_x_historico)
+cat("\n[A] TRV das interações:\n"); print(anova(step_exp, exp_int, test = "Chisq"))
+step_exp2 <- step(update(completo_exp, . ~ . + grave_x_limite + grave_x_historico), direction = "both", k = log(N), trace = 0)
+cat("\n[A] Stepwise BIC com interações disponíveis:\n"); print(attr(terms(step_exp2), "term.labels"))
+explicativo <- step_exp2
+cat(sprintf("[A] AIC = %.2f | BIC = %.2f\n", AIC(explicativo), BIC(explicativo)))
+cat("\n[A] TRV por termo (drop1):\n"); print(drop1(explicativo, test = "Chisq"))
+rc <- exp(cbind(RC = coef(explicativo), confint.default(explicativo)))
+cat("\n[A] Razões de chances (IC 95% de Wald):\n"); print(round(rc, 3))
+comp_exp <- compara(explicativo, "results/explicativo_coeficientes.csv")
+write.csv(comp_exp, "R/output/comparacao_explicativo_python_r.csv", row.names = FALSE)
+cat(sprintf("[A] Maior diferença absoluta entre coeficientes Python x R: %.2e\n", max(comp_exp$diferenca_abs)))
 
 ids_treino <- read.csv("results/ids_treino.csv")$id
 treino <- d[d$id %in% ids_treino, ]
@@ -61,6 +100,9 @@ candidatas <- c("log_limite", "sexo", "escolaridade", "estado_civil", "idade10",
 f_completo <- as.formula(paste("inadimplente ~", paste(candidatas, collapse = " + ")))
 n <- nrow(treino)
 
+# =============================================================================
+# PARTE B: modelo preditivo (treino/teste)
+# =============================================================================
 # ------------------------------------------------- 2. stepwise BIC (logito) ---
 completo_logit <- glm(f_completo, family = binomial("logit"), data = treino)
 step_logit <- step(completo_logit, direction = "both", k = log(n), trace = 0)
@@ -92,15 +134,8 @@ cat("\nStepwise BIC (log-log) - termos do modelo final:\n"); print(attr(terms(fi
 cat(sprintf("AIC = %.2f | BIC = %.2f\n", AIC(final), BIC(final)))
 
 # Coeficientes na parametrização log-log para inadimplência (sinal trocado)
-beta_r <- -coef(final)
-py <- read.csv("results/coeficientes_modelo_final.csv", row.names = 1)
-nomes_py <- rownames(py)
-nomes_r <- names(beta_r)
-traduz <- function(x) gsub("\\[T\\.", "", gsub("\\]", "", x))
-idx <- match(traduz(nomes_py), gsub("^\\(Intercept\\)$", "Intercept", nomes_r))
-comp <- data.frame(termo = nomes_py, python = py$estimativa, R = as.numeric(beta_r[idx]))
-comp$diferenca_abs <- abs(comp$python - comp$R)
-write.csv(comp, "R/output/comparacao_coeficientes_python_r.csv", row.names = FALSE)
+comp <- compara(final, "results/preditivo_coeficientes.csv", sinal = -1)
+write.csv(comp, "R/output/comparacao_preditivo_python_r.csv", row.names = FALSE)
 cat(sprintf("\nMaior diferença absoluta entre coeficientes Python x R: %.2e\n", max(comp$diferenca_abs)))
 
 # --------------------------------------------------------- 5. diagnóstico ----
@@ -170,8 +205,10 @@ auc_teste <- as.numeric(auc(roc(teste$inadimplente, p_teste, quiet = TRUE)))
 cat(sprintf("AUC no teste (pROC): %.4f\n", auc_teste))
 
 resumo <- data.frame(
-  medida = c("AIC", "BIC", "AUC teste", "Q_HL treino", "max |coef Python - coef R|", "envelope % fora"),
-  valor = c(AIC(final), BIC(final), auc_teste, hosmer_lemeshow(y, mu)[1], max(comp$diferenca_abs), 100 * fora)
+  medida = c("[A] AIC explicativo", "[A] max |coef Python - coef R|", "[B] AIC preditivo", "[B] BIC preditivo",
+             "[B] AUC teste", "[B] Q_HL treino", "[B] max |coef Python - coef R|", "[B] envelope % fora"),
+  valor = c(AIC(explicativo), max(comp_exp$diferenca_abs), AIC(final), BIC(final), auc_teste,
+            hosmer_lemeshow(y, mu)[1], max(comp$diferenca_abs), 100 * fora)
 )
-write.csv(resumo, "R/output/resumo_modelo_final_R.csv", row.names = FALSE)
+write.csv(resumo, "R/output/resumo_validacao_R.csv", row.names = FALSE)
 print(resumo, row.names = FALSE)

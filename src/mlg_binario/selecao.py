@@ -167,7 +167,7 @@ def vif(dados: pd.DataFrame, colunas) -> pd.Series:
     )
 
 
-def efeitos_probabilidade(ajuste, dados: pd.DataFrame, variacoes: dict | None = None) -> pd.DataFrame:
+def efeitos_probabilidade(ajuste, dados: pd.DataFrame, variacoes: dict | None = None, preparar=None) -> pd.DataFrame:
     """Efeito médio de cada variável na probabilidade prevista (em pontos percentuais).
 
     Vale para qualquer função de ligação (útil quando os coeficientes não são
@@ -178,9 +178,13 @@ def efeitos_probabilidade(ajuste, dados: pd.DataFrame, variacoes: dict | None = 
     * categórica: todos no nível ``k`` contra todos no nível de referência;
     * numérica: valor observado + ``delta`` contra valor observado.
 
-    ``variacoes`` mapeia variável numérica -> (delta, rótulo).
+    ``variacoes`` mapeia variável numérica -> (delta, rótulo). ``preparar`` é uma
+    função aplicada a cada cenário antes de prever (ex.: recalcular interações
+    que dependem da variável alterada, como ``dados.recalcular_interacoes``).
     """
     variacoes = variacoes or {}
+    preparar = preparar or (lambda df: df)
+    prever = lambda df: ajuste.predict(preparar(df)).mean()
     linhas = []
     nomes = []
     for termo in ajuste.model.formula.split("~")[1].split("+"):
@@ -193,13 +197,47 @@ def efeitos_probabilidade(ajuste, dados: pd.DataFrame, variacoes: dict | None = 
         col = dados[var]
         if isinstance(col.dtype, pd.CategoricalDtype):
             ref = col.cat.categories[0]
-            base = ajuste.predict(dados.assign(**{var: pd.Categorical([ref] * len(dados), categories=col.cat.categories)})).mean()
+            base = prever(dados.assign(**{var: pd.Categorical([ref] * len(dados), categories=col.cat.categories)}))
             for nivel in col.cat.categories[1:]:
-                alt = ajuste.predict(dados.assign(**{var: pd.Categorical([nivel] * len(dados), categories=col.cat.categories)})).mean()
+                alt = prever(dados.assign(**{var: pd.Categorical([nivel] * len(dados), categories=col.cat.categories)}))
                 linhas.append({"variável": var, "comparação": f"{nivel} vs {ref}", "efeito_pp": 100 * (alt - base)})
         elif var in variacoes:
             delta, rotulo = variacoes[var]
-            base = ajuste.predict(dados).mean()
-            alt = ajuste.predict(dados.assign(**{var: col + delta})).mean()
+            base = prever(dados)
+            alt = prever(dados.assign(**{var: col + delta}))
             linhas.append({"variável": var, "comparação": rotulo, "efeito_pp": 100 * (alt - base)})
     return pd.DataFrame(linhas)
+
+
+def trv_por_termo(dados: pd.DataFrame, resposta: str, termos, ligacao: str = "logito") -> pd.DataFrame:
+    """Teste da razão de verossimilhanças para retirar cada termo (como ``drop1(..., test="Chisq")`` no R).
+
+    Para um fator com vários níveis, testa todos os seus coeficientes de uma vez,
+    o que o teste de Wald coeficiente a coeficiente não faz.
+    """
+    termos = list(termos)
+    completo = ajustar(dados, resposta, termos, ligacao)
+    linhas = []
+    for t in termos:
+        red = ajustar(dados, resposta, [x for x in termos if x != t], ligacao)
+        r = teste_rv(red, completo)
+        linhas.append({"termo": t, "gl": r["gl"], "QRV": r["QRV"], "p_valor": r["p_valor"],
+                       "ΔAIC ao retirar": valor_criterio(red, "AIC") - valor_criterio(completo, "AIC")})
+    return pd.DataFrame(linhas).set_index("termo").sort_values("QRV", ascending=False)
+
+
+def combinacao_linear(ajuste, pesos: dict, nivel: float = 0.95, exponenciar: bool = True) -> dict:
+    """Estimativa e IC de uma combinação linear c'β (ex.: efeito condicional numa interação).
+
+    ``pesos`` mapeia nome do coeficiente -> peso. Com ``exponenciar=True``
+    devolve a razão de chances exp(c'β) e seu IC.
+    """
+    nomes = list(ajuste.params.index)
+    c = np.array([pesos.get(n, 0.0) for n in nomes])
+    est = float(c @ ajuste.params.values)
+    ep = float(np.sqrt(c @ np.asarray(ajuste.cov_params()) @ c))
+    z = stats.norm.ppf(0.5 + nivel / 2)
+    out = {"estimativa": est, "erro_padrao": ep, "p_valor": float(2 * stats.norm.sf(abs(est / ep)))}
+    if exponenciar:
+        out.update({"RC": np.exp(est), "RC_IC_inf": np.exp(est - z * ep), "RC_IC_sup": np.exp(est + z * ep)})
+    return out

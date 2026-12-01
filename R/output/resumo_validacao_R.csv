@@ -1,0 +1,9 @@
+"medida","valor"
+"[A] AIC explicativo",25838.0479730585
+"[A] max |coef Python - coef R|",9.66007496217003e-10
+"[B] AIC preditivo",18261.1847729163
+"[B] BIC preditivo",18428.1826049671
+"[B] AUC teste",0.791861493427515
+"[B] Q_HL treino",10.4425037338784
+"[B] max |coef Python - coef R|",3.31602783310014e-06
+"[B] envelope % fora",0.00952380952380952

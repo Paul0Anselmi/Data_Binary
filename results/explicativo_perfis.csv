@@ -1,0 +1,15 @@
+perfil,P(inadimplência)
+"Cliente típico (rotativo, sem histórico)",0.07667247995121566
+... pagou a fatura integral em set,0.1234388584408667
+... 1 mês de atraso em set,0.11934494210615117
+"... 2 meses de atraso em set, sem histórico",0.5550762651131653
+... 2 meses de atraso em set + 4-5 meses de histórico,0.7034426633787793
+"... em dia, mas com 4-5 meses de histórico",0.2588466957792176
+... limite de 30 mil (em dia),0.10181178162102512
+... limite de 500 mil (em dia),0.06033592954917387
+... limite de 30 mil + 2 meses de atraso,0.5194496211832523
+... limite de 500 mil + 2 meses de atraso,0.5841113210283319
+... usa 100% do limite,0.09616368541274928
+... fatura zerada em set (sem dívida),0.10144068067763369
+... paga em média 500 NT$/mês,0.10022041867810304
+... homem,0.08558262928908829
